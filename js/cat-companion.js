@@ -3,17 +3,20 @@
   'use strict';
 
   const cell = 240;
+  const columns = 3;
   const motions = {
-    idle: { row: 0, times: [1260, 220, 110, 160, 120, 580], repeatFrom: 0 },
-    lift: { row: 2, times: [90, 100, 120, 120, 120, 150], repeatFrom: 2 },
-    edge: { row: 4, times: [90, 100, 110, 130, 130, 190] },
+    idle: { start: 0, times: [1390, 220, 90, 140, 90, 220, 60], repeatFrom: 0 },
+    lift: { start: 7, times: [90, 100, 120, 120, 120, 150], repeatFrom: 2 },
+    edge: { start: 13, times: [90, 100, 90, 100, 130, 110, 110, 100] },
+    peek: { start: 21, times: [1330, 80, 120, 80, 560, 100, 180], repeatFrom: 0 },
   };
+  const rows = Math.ceil((motions.peek.start + motions.peek.times.length) / columns);
 
   function mount(cat, { header, footer, storageKey }) {
     const panel = cat.querySelector('.vvcat-panel');
     const figure = cat.querySelector('.vvcat-figure');
     const dockButton = cat.querySelector('.vvcat-dock');
-    const edgeTab = cat.querySelector('.vvcat-tab');
+    const peekButton = cat.querySelector('.vvcat-peek');
     const canvas = cat.querySelector('.vvcat-sprite');
     const context = canvas.getContext('2d');
     const sheet = new Image();
@@ -25,19 +28,29 @@
     let drag = null;
     let moved = false;
 
-    function play(name, complete) {
+    function play(name, { reverse = false, complete } = {}) {
       window.clearTimeout(timer);
-      if (!ready) { complete?.(); return; }
-      const { row, times, repeatFrom } = motions[name];
-      let index = reducedMotion.matches && name === 'edge' ? times.length - 1 : 0;
+      if (!ready) return;
+      const { start, times, repeatFrom } = motions[name];
+      const last = times.length - 1;
+      let index = reverse ? last : 0;
       function draw() {
+        // Reuse the identical tile on both sides of a seam, even after lossy WebP encoding.
+        let tile = start + index;
+        if (index === last && repeatFrom === 0) tile = start;
+        if (name === 'edge') {
+          if (index === 0) tile = motions.idle.start;
+          if (index === last) tile = motions.peek.start;
+          // Travel only during the two airborne frames, in either direction.
+          if (index === (reverse ? 3 : 2)) cat.toggleAttribute('data-at-wall', !reverse);
+        }
         canvas.dataset.frame = String(index + 1);
         context.clearRect(0, 0, cell, cell);
-        context.drawImage(sheet, index % 3 * cell, (row + Math.floor(index / 3)) * cell, cell, cell, 0, 0, cell, cell);
-        if (reducedMotion.matches) { complete?.(); return; }
+        context.drawImage(sheet, tile % columns * cell, Math.floor(tile / columns) * cell, cell, cell, 0, 0, cell, cell);
+        if (reducedMotion.matches) return;
         timer = window.setTimeout(() => {
-          index++;
-          if (index === times.length) {
+          index += reverse ? -1 : 1;
+          if (index < 0 || index > last) {
             if (repeatFrom === undefined) { complete?.(); return; }
             index = repeatFrom;
           }
@@ -67,24 +80,52 @@
       cat.style.setProperty('--vvcat-offset', `${left - parseFloat(cat.style.left)}px`);
     }
 
+    function park() {
+      cat.dataset.phase = 'parked';
+      cat.setAttribute('data-at-wall', '');
+      play('peek');
+    }
+
     function dock(edge, animate = false, moveFocus = false) {
-      cat.removeAttribute('data-docking');
-      if (edge) {
-        if (!cat.style.left) {
-          const { left, top } = cat.getBoundingClientRect();
-          position(left, top);
-        }
-        cat.dataset.dock = cat.dataset.edge = edge;
-        if (animate && ready && !reducedMotion.matches) cat.setAttribute('data-docking', '');
-        play('edge', () => cat.removeAttribute('data-docking'));
-      } else {
-        delete cat.dataset.dock;
-        play('idle');
+      if (!ready || cat.dataset.dock) return;
+      if (!cat.style.left) {
+        const { left, top } = cat.getBoundingClientRect();
+        position(left, top);
       }
+      cat.dataset.dock = edge;
       fitDock();
-      panel.inert = Boolean(edge);
-      edgeTab.inert = !edge;
-      if (moveFocus) (edge ? edgeTab : dockButton).focus({ preventScroll: true });
+      panel.inert = true;
+      peekButton.hidden = false;
+      if (moveFocus) peekButton.focus({ preventScroll: true });
+      if (animate && !reducedMotion.matches) {
+        cat.dataset.phase = 'entering';
+        play('edge', { complete: park });
+      } else park();
+      savePosition();
+    }
+
+    function restore() {
+      delete cat.dataset.phase;
+      delete cat.dataset.dock;
+      cat.removeAttribute('data-at-wall');
+      fitDock();
+      panel.inert = false;
+      peekButton.hidden = true;
+      play('idle');
+      savePosition();
+    }
+
+    function leave() {
+      if (cat.dataset.phase !== 'parked') return;
+      const returnFocus = document.activeElement === peekButton;
+      function finish() {
+        const focused = returnFocus && document.activeElement === peekButton;
+        restore();
+        if (focused) dockButton.focus({ preventScroll: true });
+      }
+      cat.dataset.phase = 'leaving';
+      if (reducedMotion.matches) finish();
+      else play('edge', { reverse: true, complete: finish });
     }
 
     function savePosition() {
@@ -93,27 +134,23 @@
       try { localStorage.setItem(storageKey, JSON.stringify({ left, top, edge: cat.dataset.dock })); } catch (_) { /* Storage is optional. */ }
     }
 
-    edgeTab.inert = true;
+    let savedEdge;
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey));
       if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) {
         position(saved.left, saved.top);
-        if (saved.edge === 'left' || saved.edge === 'right') dock(saved.edge);
+        if (saved.edge === 'left' || saved.edge === 'right') savedEdge = saved.edge;
       }
     } catch (_) { /* Invalid or unavailable storage. */ }
 
     dockButton.addEventListener('click', () => {
       const rect = cat.getBoundingClientRect();
       dock(rect.left + rect.width / 2 < viewportWidth() / 2 ? 'left' : 'right', true, true);
-      savePosition();
     });
-    edgeTab.addEventListener('click', () => {
-      dock(null, false, true);
-      savePosition();
-    });
+    peekButton.addEventListener('click', leave);
 
     figure.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0) return;
+      if (cat.dataset.dock || !event.isPrimary || event.button !== 0) return;
       const { left, top } = cat.getBoundingClientRect();
       moved = false;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top };
@@ -126,6 +163,7 @@
       if (!moved) {
         if (Math.hypot(dx, dy) < 6) return;
         moved = true;
+        savedEdge = undefined;
         cat.classList.add('is-dragging');
         play('lift');
       }
@@ -141,9 +179,8 @@
         if (event.clientX <= 42) edge = 'left';
         else if (event.clientX >= viewportWidth() - 42) edge = 'right';
       }
-      if (edge) dock(edge, true, panel.contains(document.activeElement));
-      else play('idle');
-      savePosition();
+      if (edge && ready) dock(edge, true, panel.contains(document.activeElement));
+      else { play('idle'); savePosition(); }
     }
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) figure.addEventListener(type, finishDrag);
     figure.addEventListener('click', event => {
@@ -161,14 +198,16 @@
     const observer = new ResizeObserver(fitToViewport);
     for (const element of [cat, header, footer]) observer.observe(element);
     reducedMotion.addEventListener('change', () => {
-      if (cat.dataset.dock) dock(cat.dataset.dock);
+      if (cat.dataset.phase === 'leaving') restore();
+      else if (cat.dataset.dock) park();
       else play(drag && moved ? 'lift' : 'idle');
     });
     sheet.addEventListener('load', () => {
-      if (!context || sheet.naturalWidth !== cell * 3 || sheet.naturalHeight !== cell * 6) return;
+      if (!context || sheet.naturalWidth !== cell * columns || sheet.naturalHeight !== cell * rows) return;
       ready = true;
       cat.classList.add('vvcat-ready');
-      if (cat.dataset.dock) dock(cat.dataset.dock);
+      dockButton.disabled = false;
+      if (savedEdge && !drag) dock(savedEdge);
       else play(drag && moved ? 'lift' : 'idle');
     }, { once: true });
     sheet.src = canvas.dataset.sprite;

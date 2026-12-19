@@ -117,7 +117,7 @@
   <div class="vvcat-panel" id="cat-panel">
     <div class="vvcat-controls">
       <a class="vvcat-hint" href="https://vvcat-radio.pages.dev/" target="_blank" rel="noopener">了解作者 <span aria-hidden="true">↗</span></a>
-      <button class="vvcat-dock" id="cat-dock" type="button" aria-label="将小猫收至屏幕边缘" title="收起小猫，也可拖到屏幕边缘"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+      <button class="vvcat-dock" id="cat-dock" type="button" aria-label="让小猫挂到屏幕边缘" title="挂到屏幕边缘，也可拖动小猫" disabled><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     </div>
     <a class="vvcat-figure" id="cat-figure" href="https://vvcat-radio.pages.dev/" target="_blank" rel="noopener" tabindex="-1" aria-label="打开猫队长的收音机" draggable="false">
       <img class="vvcat-fallback" src="assets/vvcat-companion.png" alt="" width="2048" height="2048" draggable="false">
@@ -125,7 +125,7 @@
       <span class="vvcat-grab" aria-hidden="true"></span>
     </a>
   </div>
-  <button class="vvcat-tab" id="cat-undock" type="button" aria-label="展开小猫" aria-controls="cat-panel" aria-expanded="false" title="展开小猫"><img src="assets/vvcat-logo.png" alt="" width="20" height="20"><span aria-hidden="true">‹</span></button>
+  <button class="vvcat-peek" id="cat-undock" type="button" aria-label="让小猫离开墙边" title="点击小猫，让它跳出来" hidden></button>
 </aside>
 <button class="panel-scrim" id="panel-scrim" aria-label="关闭侧栏" hidden></button>
 <div id="drag-overlay" class="drag-overlay" hidden><div><svg class="icon"><use href="#i-upload"/></svg><h2>松开，导入这段声音</h2><p>一次编辑一份音频</p></div></div>
